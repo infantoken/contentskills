@@ -137,8 +137,17 @@ export function StoryboardMode({ project }: { project: Project }) {
     queryFn: async () => (await unwrap(api.files.list({ params: { name: project.name }, query: { prefix: 'out/review/' } }))).files,
     refetchInterval: jobs.active ? 4000 : 20_000,
   });
-  // out/review/03-skip.jpg is the still of shot "skip".
-  const stillOf = (sceneId: string) => stills.data?.find((file) => new RegExp(`/\\d+-${sceneId.replace(/[^a-z0-9-]/gi, '')}\\.jpg$`).test(file.path))?.url ?? null;
+  // out/review/03-skip.jpg is the still of shot "skip". Stills of earlier drafts stay in storage under their old
+  // numbers (a shot that moved from 3rd to 6th leaves 03-skip.jpg behind), so a shot's own place in the storyboard
+  // wins, then the newest file.
+  const stillOf = (sceneId: string) => {
+    const id = sceneId.replace(/[^a-z0-9-]/gi, '');
+    const matches = (stills.data ?? []).filter((file) => new RegExp(`/\\d+-${id}\\.jpg$`).test(file.path));
+    const place = scenes.findIndex((scene) => scene.id === sceneId);
+    const exact = project.kind === 'shots' && place >= 0 ? matches.find((file) => file.path === `out/review/${String(place + 1).padStart(2, '0')}-${id}.jpg`) : undefined;
+    const newest = [...matches].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+    return (exact ?? newest)?.url ?? null;
+  };
   // Scenes made as clips of their own (a section preview or change): they play on hover, as they will look.
   const clips = useQuery({
     queryKey: ['projects', 'one', project.name, 'sections', jobs.latest('patch')?.id, jobs.latest('preview')?.id],
