@@ -9,7 +9,7 @@ Storyboard: "voice": {"provider": "elevenlabs", "voice": "<voice id>", "speed": 
 "speed" is applied afterwards with ffmpeg atempo (pitch kept), so any speed works; word timings are scaled to match.
 Key: ELEVENLABS_API_KEY in the environment, or in .env.local at the repository root (ELEVENLABS_API_KEY=...). It is never printed.
 """
-import base64, json, os, re, subprocess, sys, tempfile, urllib.error, urllib.request
+import base64, json, os, re, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,9 +84,13 @@ def main():
             raw.write_text(json.dumps(old)); paid += len(text)
         # speed up (pitch kept), trim leading/trailing silence lightly, write wav
         file = f"{shot['id']}.wav"
-        with tempfile.NamedTemporaryFile(suffix='.mp3') as tmp:
-            tmp.write(base64.b64decode(old['audio'])); tmp.flush()
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', tmp.name, '-af', f'atempo={speed}', '-ar', '44100', '-ac', '1', str(out / file)], check=True)
+        # a closed file of our own, not an open NamedTemporaryFile: Windows will not let ffmpeg open a file Python still holds
+        mp3 = out / f"{shot['id']}.tmp.mp3"
+        try:
+            mp3.write_bytes(base64.b64decode(old['audio']))
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(mp3), '-af', f'atempo={speed}', '-ar', '44100', '-ac', '1', str(out / file)], check=True)
+        finally:
+            mp3.unlink(missing_ok=True)
         duration = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(out / file)],
                                         capture_output=True, text=True).stdout)
         tokens = text.split()
