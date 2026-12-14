@@ -140,7 +140,9 @@ small mushroom presenter talking along at the bottom.
 3. **Voice.** One take of the whole script from a paid ElevenLabs voice at 1.1x. In the example a local script
    (`split-voice.py`) transcribed it, lined the script up with it and cut one clip per shot in the middle of each pause
    (`"voice": {"provider": "recorded"}`). Here that is job kind `voice` with `"recording"`: upload the take to
-   `voice/` and the job cuts it to the script. The free route is job kind `voice` with no recording: it narrates every shot with Kokoro
+   `voice/` and the job cuts it to the script. A take in another language says so with a two-letter code,
+   `"voice": {"provider": "recorded", "language": "es"}`: it is then heard by the multilingual speech model (about 480 MB,
+   downloaded once) instead of the English-only one, which finds almost none of a Spanish script. The free route is job kind `voice` with no recording: it narrates every shot with Kokoro
    and gives real word timings too.
 4. **Storyboard from a script.** In the example `build-storyboard.mjs` writes the storyboard. Not available in the
    hosted service: build scripts; write the storyboard JSON yourself and save it with `contentskills_save_storyboard`.

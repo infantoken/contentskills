@@ -280,6 +280,13 @@ def check_sync(lay, issues, info):
 def transcribe(video, folder):
     """What is actually heard in the finished video (local faster-whisper, cached in out/heard.json). None if the transcriber is not installed."""
     cache, stamp_file = os.path.join(folder, 'heard.json'), os.path.join(folder, 'heard-audio.txt')
+    # a voice in another language ("voice": {"language": "es"}) is heard by the multilingual model, as when it was cut
+    try: language = (json.load(open(os.path.join(os.path.dirname(folder), 'storyboard.json'), encoding='utf-8')).get('voice') or {}).get('language') or 'en'
+    except (OSError, ValueError): language = 'en'
+    language = language if re.fullmatch(r'[a-z]{2}', str(language)) else 'en'
+    model = 'small.en' if language == 'en' else 'small'
+    heard_with = lambda: (json.load(open(cache, encoding='utf-8')).get('transcriber') or '').startswith(f'faster-whisper {model} ')
+    if os.path.isfile(cache) and not heard_with(): os.remove(cache)
     if os.path.isfile(cache) and os.path.getmtime(cache) >= os.path.getmtime(video): return json.load(open(cache))['words']
     # a re-make that changed only the picture keeps the very same sound: what was heard last time still holds
     # (a fingerprint of the decoded audio, a second or two, against a minute or more of listening again)
@@ -289,7 +296,7 @@ def transcribe(video, folder):
         os.utime(cache); return json.load(open(cache))['words']
     py = os.path.join(ROOT, '.tools/venv-transcribe', 'Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not os.path.isfile(py): return None
-    r = subprocess.run([py, os.path.join(ROOT, 'pipeline/transcribe.py'), video, cache, os.path.join(ROOT, '.tools/transcribe-models'), '--clean'], capture_output=True, text=True)
+    r = subprocess.run([py, os.path.join(ROOT, 'pipeline/transcribe.py'), video, cache, os.path.join(ROOT, '.tools/transcribe-models'), '--clean', '--model', model, *([] if language == 'en' else ['--language', language])], capture_output=True, text=True)
     if r.returncode != 0 or not os.path.isfile(cache): return None
     if audio: open(stamp_file, 'w').write(audio + '\n')
     return json.load(open(cache))['words']

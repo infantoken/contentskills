@@ -481,7 +481,13 @@ export function cutTake(project, recording, {only = null, accept = [], list = fa
     if (r.status !== 0) throw Error(`Could not read the sound of ${recording}.\n${(r.stderr || '').slice(-500)}`);
   }
   // --clean: the recogniser's "write down every um" prompt makes it invent words on a recording of a few seconds
-  const names = namesIn(lines), flags = ['--clean', ...(names ? ['--names', names] : [])];
+  // "voice": {"provider": "recorded", "language": "es"}: a recording in another language is heard by the multilingual
+  // model; the default English-only one turns Spanish into English words and finds almost none of the script.
+  const language = /^[a-z]{2}$/.test(storyboard.voice?.language ?? '') ? storyboard.voice.language : 'en';
+  const model = language === 'en' ? 'small.en' : 'small';
+  const names = namesIn(lines), flags = ['--clean', '--model', model, ...(language === 'en' ? [] : ['--language', language]), ...(names ? ['--names', names] : [])];
+  const heardWith = () => { try { return JSON.parse(readFileSync(wordsFile, 'utf8')).transcriber ?? ''; } catch { return ''; } };
+  if (existsSync(wordsFile) && !heardWith().startsWith(`faster-whisper ${model} `)) rmSync(wordsFile);
   if (!existsSync(wordsFile)) { transcribe(sound, wordsFile, {flags}); writeFileSync(wordsFile, JSON.stringify({...JSON.parse(readFileSync(wordsFile, 'utf8')), sha1}, null, 1) + '\n'); }
   const level = soundOf(sound);
   let transcript = JSON.parse(readFileSync(wordsFile, 'utf8')), heard = onTheSound(transcript.words ?? [], level);

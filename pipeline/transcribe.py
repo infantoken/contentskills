@@ -1,5 +1,5 @@
 """Word-level transcript of a recording, made locally with faster-whisper (nothing leaves this machine).
-  python pipeline/transcribe.py <video or audio> <words.json> <models dir> [--model small.en] [--clean] [--names "Claude Code, ChatGPT"]
+  python pipeline/transcribe.py <video or audio> <words.json> <models dir> [--model small.en] [--language es] [--clean] [--names "Claude Code, ChatGPT"]
 Writes {"source", "transcriber", "duration", "words": [{"text", "start", "end"}]}, times in seconds.
 The model is read from <models dir>/faster-whisper-<model>; if it is not there, faster-whisper
 downloads it into <models dir> once. By default the transcript is VERBATIM: Whisper is nudged to
@@ -28,7 +28,9 @@ names = sys.argv[sys.argv.index('--names') + 1] if '--names' in sys.argv else No
 # picture (0.13 s on a phone), and first_pts=0 pads that gap instead of silently dropping it.
 decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', source, '-vn', '-ac', '1', '-ar', '16000', '-af', 'aresample=async=1:first_pts=0', '-f', 'f32le', '-'], capture_output=True)
 if decoded.returncode != 0 or not decoded.stdout: sys.exit('Could not read the audio of ' + source + '\n' + decoded.stderr.decode()[-500:])
-segments, info = model.transcribe(np.frombuffer(decoded.stdout, dtype=np.float32), language='en' if name.endswith('.en') else None, word_timestamps=True, vad_filter=True,
+# --language es: the language spoken, for a multilingual model (small, medium); an English-only model (*.en) is always en
+language = 'en' if name.endswith('.en') else (sys.argv[sys.argv.index('--language') + 1] if '--language' in sys.argv else None)
+segments, info = model.transcribe(np.frombuffer(decoded.stdout, dtype=np.float32), language=language, word_timestamps=True, vad_filter=True,
                                   condition_on_previous_text=False, beam_size=5, initial_prompt=verbatim, hotwords=names or None)
 words = []
 for segment in segments:
