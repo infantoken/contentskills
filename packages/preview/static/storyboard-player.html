@@ -129,7 +129,7 @@ else try {
 
   // ----- house-mix levels for the preview: the speaking level, a per-50ms "is someone speaking" map, the music's level
   async function levels(ctx, timeline, audio, musicUrl) {
-    const TARGET = Math.pow(10, (VOICE_LUFS - 4) / 20);           // the speaking RMS after normalising to the house level (about 4 dB under its LUFS)
+    const TARGET = Math.pow(10, ((timeline.voiceLufs ?? VOICE_LUFS) - 4) / 20);           // a storyboard's own "voiceLufs" wins, as in the video; the speaking RMS after normalising to the house level (about 4 dB under its LUFS)
     const dec = url => fetch(url).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b));
     const frames = (buf, hop = .05) => { const d = buf.getChannelData(0), n = Math.round(hop * buf.sampleRate), out = [];
       for (let i = 0; i + n <= d.length; i += n) { let e = 0; for (let j = i; j < i + n; j++) e += d[j] * d[j]; out.push(Math.sqrt(e / n)); } return out; };
