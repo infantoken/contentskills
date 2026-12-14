@@ -142,7 +142,10 @@ small mushroom presenter talking along at the bottom.
    (`"voice": {"provider": "recorded"}`). Here that is job kind `voice` with `"recording"`: upload the take to
    `voice/` and the job cuts it to the script. A take in another language says so with a two-letter code,
    `"voice": {"provider": "recorded", "language": "es"}`: it is then heard by the multilingual speech model (about 480 MB,
-   downloaded once) instead of the English-only one, which finds almost none of a Spanish script. The free route is job kind `voice` with no recording: it narrates every shot with Kokoro
+   downloaded once) instead of the English-only one, which finds almost none of a Spanish script. By default the job
+   tidies the take: long pauses shortened, retakes and ums cut out, every phrase levelled. `"untouched": true` keeps
+   it as given (a finished voiceover, such as one made in ElevenLabs): the track is the recording from the first line
+   to the last with one gain for the whole, and each shot runs from where its line starts to where the next begins. The free route is job kind `voice` with no recording: it narrates every shot with Kokoro
    and gives real word timings too.
 4. **Storyboard from a script.** In the example `build-storyboard.mjs` writes the storyboard. Not available in the
    hosted service: build scripts; write the storyboard JSON yourself and save it with `contentskills_save_storyboard`.

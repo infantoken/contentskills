@@ -280,7 +280,7 @@ export function onTheSound(heard, sound) {
 /** Where each found line (in the script's order) starts and stops in the recording. Adds to each: pieces ([[from, to]]
  * seconds, less what is cut out of it), duration, timed (its words from its own start), shortened (long pauses cut
  * down), and open: {start, end}, true where that edge is in running speech shared with the neighbouring line. */
-export function clipsOf(found, heard, sound) {
+export function clipsOf(found, heard, sound, {untouched = false} = {}) {
   const START = {start: 0, end: 0}, END = {start: sound.seconds, end: sound.seconds}, long = ([from, to]) => to - from > PAUSE_MAX;
   found.forEach((line, i) => {
     const prev = found[i - 1], next = found[i + 1];
@@ -292,7 +292,7 @@ export function clipsOf(found, heard, sound) {
     const start = follows ? (long(lead) ? lead[1] - HEAD : (lead[0] + lead[1]) / 2) : Math.max(lead[1] - HEAD, lead[0]);
     const end = followed ? (long(trail) ? trail[0] + TAIL : (trail[0] + trail[1]) / 2) : Math.min(trail[0] + TAIL, trail[1]);
     const holes = []; let shortened = follows && long(lead) ? 1 : 0;
-    for (let k = 1; k < line.tokens.length; k++) {
+    for (let k = 1; !untouched && k < line.tokens.length; k++) {      // untouched: nothing inside a line is taken out
       const u = line.tokens[k - 1], v = line.tokens[k];
       if (v === u + 1) {      // a long pause inside the line
         const [from, to] = pauseBetween(sound, heard[u], heard[v]);
@@ -375,6 +375,36 @@ function assemble(project, index, lines, target) {
   let o = 44; for (const x of parts) for (const v of x) { out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v * 32768))), o); o += 2; }      // * 32768: the levelled recording's own 16-bit samples, unchanged
   writeFileSync(join(dir, 'voice.wav'), out);
   index.track = {file: 'voice.wav', duration: at / RATE};
+}
+
+/** "voice": {"provider": "recorded", "untouched": true}: the recording itself is the track, from where the first line
+ * starts to where the last one ends. No pause is shortened, nothing is cut out and nothing is levelled phrase by
+ * phrase: one gain for the whole take, never above -1 dBFS, so it sounds as it was given. Shots are only places on it:
+ * each runs from where its line starts to where the next one starts. A line the recogniser did not find takes the
+ * stretch between its neighbours, with its words spread over it. */
+function asRecorded(dir, index, reading, found, take, sound, target) {
+  const byId = new Map(found.map(l => [l.id, l])), lines = reading.lines.filter(l => !l.silent);
+  const from = found[0].pieces[0][0], to = found.at(-1).pieces.at(-1)[1], starts = [];
+  let end = from;
+  for (const l of lines) { const f = byId.get(l.id); starts.push(Math.max(starts.at(-1) ?? from, f ? f.pieces[0][0] : end)); if (f) end = f.pieces.at(-1)[1]; }
+  index.shots = {};
+  lines.forEach((l, i) => {
+    const start = starts[i], stop = Math.max(start, i + 1 < lines.length ? starts[i + 1] : to), duration = stop - start, f = byId.get(l.id);
+    let words;
+    if (f) words = f.timed.map(w => ({...w, start: +Math.min(w.start, duration).toFixed(3), end: +Math.min(w.end, duration).toFixed(3)}));
+    else {      // not heard: the script's words spread over the stretch, each by its length
+      const written = l.text.split(/\s+/).filter(Boolean), weight = written.map(w => w.length + 1), sum = weight.reduce((a, b) => a + b, 0);
+      let t = 0; words = written.map((text, k) => { const a = t; t += weight[k] / sum * duration * .95; return {text, start: +a.toFixed(3), end: +t.toFixed(3)}; });
+    }
+    index.shots[l.id] = {text: l.text, timing: f ? 'aligned' : 'estimated', take: take.name, pieces: [[+start.toFixed(3), +stop.toFixed(3)]], start: +(start - from).toFixed(3), duration: +duration.toFixed(3), words};
+  });
+  const file = join(dir, take.file), loud = measureLoudness(file, [`atrim=${from.toFixed(3)}:${to.toFixed(3)}`]);
+  const gain = Math.min(target - Number(loud.input_i), -1 - Number(loud.input_tp));
+  const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', file, '-af', `atrim=${from.toFixed(3)}:${to.toFixed(3)},asetpts=PTS-STARTPTS,volume=${gain.toFixed(2)}dB`, '-ac', '1', '-ar', String(RATE), '-c:a', 'pcm_s16le', join(dir, 'voice.wav')], {encoding: 'utf8'});
+  if (r.status !== 0) throw Error(`Could not write the voice track from ${take.file}.\n${(r.stderr || '').slice(-500)}`);
+  index.untouched = true;
+  index.track = {file: 'voice.wav', duration: +(to - from).toFixed(3)};
+  console.log(`\nUntouched: the recording from ${clock(from)} to ${clock(to)} as it is, one gain of ${gain.toFixed(1)} dB for the whole take.`);
 }
 
 // ---------------------------------------------------------------- the project's files
@@ -501,7 +531,8 @@ export function cutTake(project, recording, {only = null, accept = [], list = fa
   // recording has since replaced, unless --shot names them.
   const age = name => takes.findIndex(t => t.name === name), mine = age(take.name);
   const newer = l => { const now = index.shots[l.id]; return mine >= 0 && !only?.includes(l.id) && now?.text === l.text && now.pieces && age(now.take) > mine; };
-  const kept = reading.lines.filter(l => l.found && newer(l)), found = clipsOf(reading.lines.filter(l => l.found && !newer(l)), heard, level);
+  const untouched = storyboard.voice?.untouched === true;
+  const kept = untouched ? [] : reading.lines.filter(l => l.found && newer(l)), found = clipsOf(reading.lines.filter(l => l.found && (untouched || !newer(l))), heard, level, {untouched});
   const lost = reading.lines.filter(l => !l.found && !l.silent);
 
   console.log(`${take.from}: ${clock(transcript.duration ?? level.seconds)}, ${heard.length} words heard${again ? ` (${again} line(s) found on a second hearing)` : ''}${only ? ` · read as a recording of ${only.join(', ')}` : ''}\n`);
@@ -517,15 +548,19 @@ export function cutTake(project, recording, {only = null, accept = [], list = fa
     else if (l.heardInstead) console.log(`  ✗ ${l.id.padEnd(wide)}  not found   ${l.text}\n      ${' '.repeat(wide)}· nearest, at ${clock(l.heardInstead.from)}: "${l.heardInstead.text}"${current(l) ? ' (its earlier take is kept)' : ''}`);
   }
   if (absent.length && !only) console.log(`  – not in this recording: ${absent.map(l => l.id).join(', ')}`);
-  const pauses = found.reduce((n, l) => n + l.shortened, 0);
+  const pauses = untouched ? 0 : found.reduce((n, l) => n + l.shortened, 0);
   if (pauses) console.log(`\n${pauses} pause(s) longer than ${PAUSE_MAX} s shortened to ${PAUSE_KEEP.toFixed(1)} s.`);
   if (reading.unused.length) console.log(`${pauses ? '' : '\n'}Not used (${reading.unused.length} stretch${reading.unused.length === 1 ? '' : 'es'}): ${reading.unused.slice(0, 8).map(u => `${clock(u.from)} "${u.text.length > 60 ? u.text.slice(0, 57) + '…' : u.text}"`).join(' · ')}${reading.unused.length > 8 ? ' · …' : ''}`);
 
   if (!list && found.length) {
     for (const l of found) index.shots[l.id] = {text: l.text, timing: 'aligned', take: take.name, pieces: l.pieces.map(piece => piece.map(t => +t.toFixed(3))), ...(l.open.end ? {runsOn: true} : {}), words: l.timed};
     const entry = {...take, duration: transcript.duration ?? level.seconds, transcriber: transcript.transcriber, cut: new Date().toISOString()};
-    index.takes = mine >= 0 ? takes.map(t => t.name === take.name ? entry : t) : [...takes, entry];      // in the order they were first given: a later one wins
-    assemble(project, index, lines, storyboard.voiceLufs ?? houseLufs());
+    if (untouched) { index.takes = [entry]; asRecorded(dir, index, reading, found, take, level, storyboard.voiceLufs ?? houseLufs()); }
+    else {
+      index.takes = mine >= 0 ? takes.map(t => t.name === take.name ? entry : t) : [...takes, entry];      // in the order they were first given: a later one wins
+      delete index.untouched;
+      assemble(project, index, lines, storyboard.voiceLufs ?? houseLufs());
+    }
     delete index.pauses;
     writeFileSync(join(dir, 'voice.json'), JSON.stringify(index, null, 1) + '\n');
   }
